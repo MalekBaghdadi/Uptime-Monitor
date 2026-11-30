@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# setup.sh - prepares a fresh Ubuntu 24.04 server and starts the uptime monitor.
+# setup.sh - prepares a fresh Ubuntu 24.04 server and starts the uptime monitor
+# behind Nginx.
 # Safe to run more than once. Run it as a normal user with sudo, not as root.
 
 set -euo pipefail
@@ -119,9 +120,25 @@ fi
 log "Building and starting the stack (the first build is slow)"
 (cd "$REPO_DIR" && sudo docker compose up -d --build)
 
+# ---- Nginx (reverse proxy on port 80) ----
+log "Installing Nginx (already there = no change)"
+apt_get install -y nginx
+
+log "Installing the Nginx site config from the repo"
+sudo cp "$REPO_DIR/deploy/nginx/uptime-monitor.conf" /etc/nginx/sites-available/uptime-monitor
+sudo ln -sf /etc/nginx/sites-available/uptime-monitor /etc/nginx/sites-enabled/uptime-monitor
+sudo rm -f /etc/nginx/sites-enabled/default   # Nginx's "Welcome" page
+
+# Check the config before using it. If it's broken, set -e stops the script here
+# and the running Nginx keeps its old config.
+sudo nginx -t
+sudo systemctl enable --now nginx   # start now and at every boot
+sudo systemctl reload nginx         # apply the new config
+
 log "Installed versions"
 sudo docker --version
 sudo docker compose version
+sudo nginx -v
 
 if [ -f /var/run/reboot-required ]; then
   log "A reboot is needed to finish the updates. Run: sudo reboot"
