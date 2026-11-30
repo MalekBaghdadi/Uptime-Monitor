@@ -35,7 +35,9 @@ services:
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
       JAVA_TOOL_OPTIONS: "-Xmx300m"        # Java reads this by itself: heap max 300 MB
     ports:
-      - "8080:8080"
+      # Local only. Docker skips ufw, so "8080:8080" would open it to the internet.
+      # The outside world reaches the app through Nginx on port 80.
+      - "127.0.0.1:8080:8080"
     restart: unless-stopped
 
 volumes:
