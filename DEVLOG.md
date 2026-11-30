@@ -747,3 +747,39 @@ up (Postgres healthy). Terminated the instance afterwards.
 - On the fresh instance, apt still reported 6 packages "not upgraded" after the upgrade step. Not checked why.
 
 **Next:** Wed Nov 11 slot: Nginx in front as a reverse proxy, and a free DuckDNS subdomain.
+
+## Day 18 (Mon Nov 30, plan: Wed Nov 11): Nginx reverse proxy + DuckDNS
+
+**Goal:** (your 2–3 sentences)
+
+**Did:** Found that "8080:8080" in docker-compose.yml listened on 0.0.0.0 and [::] (ss -tlnp).
+Docker writes its own firewall rules that run before ufw's, so ufw did not block it; only the
+AWS security group did. Changed it to "127.0.0.1:8080:8080", like Postgres. Installed Nginx on
+the server with apt as a reverse proxy: port 80 -> 127.0.0.1:8080. The config lives in the repo
+(deploy/nginx/uptime-monitor.conf) and is copied to sites-available; the default site is removed.
+Created uptime-monitor-mb.duckdns.org pointing at 13.60.35.197 (checked with nslookup).
+From my PC: health UP and /targets/status through the name; POST gets 403.
+Rebooted the server (pending since Day 17): swap, both containers and Nginx came back on their own.
+Added Nginx to setup.sh and ran it on the server: config test passed, Done.
+
+**Decisions:**
+- Nginx runs on the server itself, not in Docker, so certbot can edit its config directly.
+- Read-only from the internet: limit_except GET in Nginx, so POST and DELETE get 403. To add targets, SSH in and use localhost:8080.
+- server_tokens off: headers and error pages say "nginx" without the version.
+- Kept default_server so the bare IP still works; server_name is the DuckDNS name, for certbot.
+- The config is copied from the repo, not linked, so editing the repo doesn't change the live site until setup.sh runs.
+
+**Broke:**
+- On purpose: stopped the app -> 502 Bad Gateway. Nginx error log: "connect() failed (111: Connection refused) while connecting to upstream".
+- Right after starting the app, curl got "Connection reset by peer": Docker's port forwarder accepted, but Java wasn't listening yet. Waiting about 30 s fixed it.
+- SSH dropped with "Connection reset by peer" after about 15 min idle. Fix: ServerAliveInterval 30 in ~/.ssh/config, plus a Host alias so I log in with "ssh uptime".
+- A trailing backslash after "cat docker-compose.yml\" joined the next line: "cat: unknown option -- i".
+
+**Known limitations:**
+- HTTP only. HTTPS is next.
+- The public IP changes if the instance is stopped and started (a reboot keeps it). DuckDNS would then need a manual update. An Elastic IP or a DuckDNS update job would fix that.
+- No real login: the GET-only rule is the only protection, and every GET endpoint is public. When Prometheus metrics arrive in Week 5, block them in Nginx.
+- The Nginx part of setup.sh was tested on the existing server only, not on a fresh instance.
+- setup.sh rebuilt the image from scratch (277 s), likely because the base image changed upstream. Builds on a 1 GB server are slow.
+
+**Next:** HTTPS with Let's Encrypt (certbot) and automatic renewal (plan: Thu Nov 12).
