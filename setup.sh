@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # setup.sh - prepares a fresh Ubuntu 24.04 server and starts the uptime monitor
-# behind Nginx, with HTTPS from Let's Encrypt.
+# behind Nginx, with HTTPS from Let's Encrypt, a nightly backup and a weekly cleanup.
 # Safe to run more than once. Run it as a normal user with sudo, not as root.
 
 set -euo pipefail
@@ -148,6 +148,22 @@ apt_get install -y certbot python3-certbot-nginx
 log "Getting or reinstalling the HTTPS certificate for $DOMAIN"
 sudo certbot --nginx -d "$DOMAIN" --non-interactive --agree-tos \
   --register-unsafely-without-email --redirect --keep-until-expiring
+
+# ---- Scheduled jobs (cron) ----
+log "Installing cron (already there = no change)"
+apt_get install -y cron
+
+# Files in /etc/cron.d are read by cron, which notices changes by itself.
+# Each line: minute hour day month weekday, then the user, then the command.
+# The output goes to the system journal with a tag (logger), so no log file grows.
+log "Installing the cron jobs (backup daily, cleanup weekly)"
+sudo tee /etc/cron.d/uptime-monitor > /dev/null <<EOF
+# Installed by setup.sh. Change setup.sh, not this file. Times are UTC.
+# Output: sudo journalctl -t uptime-backup   (or -t uptime-cleanup)
+# min hour day month weekday  user  command
+15 3 * * *  $current_user  bash $REPO_DIR/scripts/backup.sh 2>&1 | logger -t uptime-backup
+45 3 * * 0  root  bash $REPO_DIR/scripts/cleanup.sh 2>&1 | logger -t uptime-cleanup
+EOF
 
 log "Installed versions"
 sudo docker --version

@@ -21,6 +21,11 @@ services:
       retries: 10                          # "unhealthy" after 10 failures in a row
       start_period: 10s                    # failures in the first 10 s don't count
     restart: unless-stopped
+    logging:                               # Docker sets no size limit by default
+      driver: json-file
+      options:
+        max-size: "10m"                    # start a new log file at 10 MB
+        max-file: "3"                      # keep 3 files: at most 30 MB per container
 
   app:
     build: .                               # build from the Dockerfile in this folder
@@ -34,11 +39,19 @@ services:
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
       JAVA_TOOL_OPTIONS: "-Xmx300m"        # Java reads this by itself: heap max 300 MB
+      # Don't print every SQL query (about 17 MB of log a day). This is spring.jpa.show-sql
+      # as an environment variable: dots become _, the dash is dropped. Still on locally.
+      SPRING_JPA_SHOWSQL: "false"
     ports:
       # Local only. Docker skips ufw, so "8080:8080" would open it to the internet.
       # The outside world reaches the app through Nginx on port 80.
       - "127.0.0.1:8080:8080"
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
 volumes:
   pgdata:                                  # Compose names it uptime-monitor_pgdata
