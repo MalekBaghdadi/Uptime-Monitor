@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # setup.sh - prepares a fresh Ubuntu 24.04 server and starts the uptime monitor
-# behind Nginx.
+# behind Nginx, with HTTPS from Let's Encrypt.
 # Safe to run more than once. Run it as a normal user with sudo, not as root.
 
 set -euo pipefail
@@ -9,6 +9,7 @@ SWAP_FILE="/swapfile"
 SWAP_SIZE="2G"
 REPO_URL="https://github.com/MalekBaghdadi/Uptime-Monitor.git"
 REPO_DIR="$HOME/uptime-monitor"
+DOMAIN="uptime-monitor-mb.duckdns.org"   # must already point at this server (DuckDNS)
 
 log() {
   echo "==> $1"
@@ -128,6 +129,7 @@ log "Installing the Nginx site config from the repo"
 sudo cp "$REPO_DIR/deploy/nginx/uptime-monitor.conf" /etc/nginx/sites-available/uptime-monitor
 sudo ln -sf /etc/nginx/sites-available/uptime-monitor /etc/nginx/sites-enabled/uptime-monitor
 sudo rm -f /etc/nginx/sites-enabled/default   # Nginx's "Welcome" page
+sudo cp "$REPO_DIR/deploy/nginx/hide-version.conf" /etc/nginx/conf.d/hide-version.conf
 
 # Check the config before using it. If it's broken, set -e stops the script here
 # and the running Nginx keeps its old config.
@@ -135,10 +137,23 @@ sudo nginx -t
 sudo systemctl enable --now nginx   # start now and at every boot
 sudo systemctl reload nginx         # apply the new config
 
+# ---- HTTPS (Let's Encrypt) ----
+log "Installing certbot (already there = no change)"
+apt_get install -y certbot python3-certbot-nginx
+
+# The repo config is HTTP-only. certbot adds the HTTPS part to the live config
+# and the HTTP -> HTTPS redirect. --keep-until-expiring reuses a certificate that
+# is still valid, so rerunning this script doesn't ask Let's Encrypt for a new one.
+# The renewal timer (certbot.timer) comes with the certbot package.
+log "Getting or reinstalling the HTTPS certificate for $DOMAIN"
+sudo certbot --nginx -d "$DOMAIN" --non-interactive --agree-tos \
+  --register-unsafely-without-email --redirect --keep-until-expiring
+
 log "Installed versions"
 sudo docker --version
 sudo docker compose version
 sudo nginx -v
+certbot --version
 
 if [ -f /var/run/reboot-required ]; then
   log "A reboot is needed to finish the updates. Run: sudo reboot"
