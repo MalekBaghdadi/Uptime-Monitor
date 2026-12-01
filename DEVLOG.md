@@ -818,3 +818,51 @@ in every server block. Reran setup.sh: "Certificate not yet due for renewal", "D
 - The Docker image rebuilt from scratch again (124 s, new base image layers downloaded).
 
 **Next:** backup.sh (daily pg_dump, keep the last 7) and cleanup.sh, both on cron (plan: Fri Nov 13).
+
+## Day 20 (Tue Dec 1, plan: Fri Nov 13): backups, cleanup and cron
+
+**Goal:** (your 2–3 sentences)
+
+**Did:** Measured first: disk 9.8 of 19 GB used; Docker build cache 3.9 GB (3.3 GB reclaimable),
+old images about 0; app log 5.6 MB in 8 hours (about 17 MB a day, no limit); journal 50 MB;
+Nginx logs already rotated by logrotate (daily, 14 kept, compressed).
+Wrote scripts/backup.sh: pg_dump inside the Postgres container, gzipped into ~/backups
+(owner-only), written to .tmp then moved, keeps the newest 7. First backup: 37 KB.
+Restore test: loaded it into a new database (restore_test): 2 targets in both, 3260 checks vs
+3262 live (2 checks happened after the backup), then dropped it.
+Wrote scripts/cleanup.sh (runs as root): removes unnamed images, build cache unused for 7 days,
+and journal entries older than 14 days. First run freed 177 MB of build cache and 30 MB of
+journal: disk 9.8 -> 9.6 GB.
+docker-compose.yml: container logs capped at 10 MB x 3 files; SPRING_JPA_SHOWSQL=false on the
+server, so the app log is one line per check round instead of every SQL query.
+setup.sh installs cron and writes /etc/cron.d/uptime-monitor: backup daily at 03:15 UTC (as
+malek), cleanup Sundays at 03:45 UTC (as root), output to the journal with logger.
+Proved cron runs: a temporary every-minute file ran both jobs at 20:11 and 20:12 (journal tags
+uptime-backup and uptime-cleanup), then I deleted it.
+
+**Restore (for a real disaster):** stop the app, recreate the uptimemonitor database empty, then
+gunzip -c BACKUP | docker compose exec -T postgres psql -U uptime -d uptimemonitor, start the app.
+
+**Decisions:**
+- pg_dump runs inside the container: it must match the server's version (18). Ubuntu's pg_dump is 16 and refuses newer servers. No password needed inside.
+- Plain SQL + gzip: readable with zcat, restored with psql. Keep the newest 7 by count, so test runs count too.
+- Cron jobs live in /etc/cron.d, written by setup.sh with the current user and repo path, so a rebuilt server gets them.
+- Job output goes to the journal (logger -t), not to new log files that would need rotating.
+- Log rotation by settings: Docker max-size/max-file for containers, logrotate for Nginx. cleanup.sh only trims the journal.
+- Cron calls "bash script.sh" because Git on Windows doesn't keep the executable flag.
+- Build cache filter until=168h keeps recent cache, so rebuilds stay fast.
+
+**Broke:**
+- On purpose: stopped Postgres and ran backup.sh -> 'service "postgres" is not running', exit code 1, no .tmp file left, the 3 old backups untouched (the "keep newest 7" part never ran). Started Postgres again, health UP.
+- spring.jpa.show-sql=true printed formatted SQL every 10 s (about 17 MB a day). A 30 MB cap would have held under 2 days of history. Turned it off on the server (SPRING_JPA_SHOWSQL: dots become _, the dash is dropped).
+- The first cleanup freed only 177 MB of the 3.3 GB "reclaimable" build cache. Reclaimable means "no image needs it", not "old": most of it was used in the last 7 days.
+
+**Known limitations:**
+- Backups are on the same disk as the database. If the server or disk is lost, the backups go too. Next level: copy them off the server (S3 or my PC).
+- Nothing warns me if a backup fails; it only shows in the journal. Alerts come in Week 5.
+- Root runs cleanup.sh from my home folder, which my user can edit. My user already has passwordless sudo, so this adds no new access.
+- A setup.sh run that changes container settings recreates the containers (about 30 s down) and briefly drops HTTPS.
+- About 3 GB of build cache stays until it is older than 7 days.
+- The real 03:15 run is not checked yet: sudo journalctl -t uptime-backup --since today
+
+**Next:** Week 5: a GitHub Actions workflow that runs the tests on every push and pull request (plan: Mon Nov 16).
