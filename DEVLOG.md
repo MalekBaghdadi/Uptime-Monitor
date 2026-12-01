@@ -783,3 +783,38 @@ Added Nginx to setup.sh and ran it on the server: config test passed, Done.
 - setup.sh rebuilt the image from scratch (277 s), likely because the base image changed upstream. Builds on a 1 GB server are slow.
 
 **Next:** HTTPS with Let's Encrypt (certbot) and automatic renewal (plan: Thu Nov 12).
+
+## Day 19 (Tue Dec 1, plan: Thu Nov 12): HTTPS with Let's Encrypt
+
+**Goal:** (your 2–3 sentences)
+
+**Did:** Installed certbot and its Nginx plugin from apt. Ran certbot --nginx for
+uptime-monitor-mb.duckdns.org: Let's Encrypt checked the name over port 80 (HTTP-01 challenge)
+and issued a certificate valid Dec 1, 2026 to Mar 1, 2027 (subject = my name, issuer = Let's
+Encrypt YE1, checked with openssl s_client). certbot edited the live Nginx config: listen 443 ssl
+with the certificate, plus a port-80 block that sends my name to https (301) and returns 404 for
+anything else. Renewal: certbot.timer runs twice a day; certbot renew --dry-run succeeded.
+Added certbot to setup.sh (--keep-until-expiring) and a conf.d file that hides the Nginx version
+in every server block. Reran setup.sh: "Certificate not yet due for renewal", "Deploying certificate".
+
+**Decisions:**
+- certbot from apt with the Nginx plugin, like the rest of the server.
+- The repo's Nginx config stays HTTP-only; certbot adds HTTPS to the live copy. setup.sh copies the repo config, then reruns certbot.
+- No email (--register-unsafely-without-email): Let's Encrypt no longer sends expiry emails or stores addresses.
+- server_tokens off now lives in /etc/nginx/conf.d, so it also covers certbot's block.
+
+**Broke:**
+- On purpose: https://13.60.35.197 -> SEC_E_WRONG_PRINCIPAL ("target principal name is incorrect"). The certificate is for the name, not the IP. http://13.60.35.197 -> 404.
+- After certbot, the 404 page showed nginx/1.24.0 again: server_tokens off was only in my server block, not certbot's new one. Fix: hide-version.conf in conf.d.
+- Ran setup.sh before git pull, so the old script ran: it copied the HTTP-only config back and HTTPS went down (port 443 "Could not connect", HTTP 200 with no redirect). Fix: pull, then run setup.sh again.
+- A paste glitch put "[200~" in front of a command ("command not found"). Fix: Ctrl+C and paste again.
+- systemctl list-timers opened a pager. q quits it; --no-pager skips it.
+
+**Known limitations:**
+- Each setup.sh run drops HTTPS for a few seconds (HTTP-only config, reload, then certbot re-adds HTTPS).
+- The HTTPS part of the Nginx config is not in the repo; it only exists on the server.
+- On a fresh server, certbot only works once DuckDNS points at the new IP. Otherwise the script stops there.
+- If renewal ever breaks, nothing warns me before Mar 1, 2027. (Buffer-week idea: the monitor checks its own certificate.)
+- The Docker image rebuilt from scratch again (124 s, new base image layers downloaded).
+
+**Next:** backup.sh (daily pg_dump, keep the last 7) and cleanup.sh, both on cron (plan: Fri Nov 13).
